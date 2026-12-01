@@ -7,6 +7,7 @@ import com.nova.assistant.control.AppResolver
 /** O que o usuário pediu. */
 sealed class Command {
     data class OpenApp(val query: String, val raw: String = "") : Command()
+    data class Search(val term: String, val where: String?) : Command()
     data class MakeImage(val prompt: String, val style: String, val ratio: String) : Command()
     object ImageAgain : Command()
     data class ImageChange(val change: String) : Command()
@@ -39,6 +40,8 @@ object CommandParser {
     private val openRe = Regex(
         "\\b(abr\\w*|abert\\w*|entr[aeo]\\w*|inici\\w*|acess\\w*|execut\\w*|bot[ae] o|coloc[ae] o|vai (?:pro|pra|para o|para a|no|na)|va (?:pro|pra|para o|para a|no|na)|me leva (?:pro|pra|para o|para a|no|na)|lig[ae] o|ligar o|quero (?:ver o|ver a|usar o|usar a|o|a))\\s+(?:no |na |o |a |em |pro |pra |para o |para a |aplicativo |app |um |uma )*(.+)$"
     )
+    private val searchRe = Regex("\\b(pesquis\\w*|procur\\w*|busc\\w*)\\b\\s*(.*)$")
+    private val whereRe = Regex("\\b(?:no|na|pelo|pela|em|do|da)\\s+(youtube|you tube|iutubi|iutube|tiktok|tik tok|tique toque|spotify|mapa|mapas|maps|google maps|play store|playstore|loja|google|internet|navegador|chrome)\\b")
     private val imageRe = Regex(
         "\\b(cri[ae]r?|ger[ae]r?|faca|fazer|faz|desenh[ae]r?|desenha|mostr[ae])\\b.*?\\b(imagem|imagens|foto|desenho|logo|logotipo|personagem|cenario|figura|arte|ilustracao|wallpaper|papel de parede)\\b(?:\\s+(?:de|do|da|dos|das|com|sobre|que)\\s+)?(.*)$"
     )
@@ -86,6 +89,17 @@ object CommandParser {
         if (Regex("\\b(outra versao|nova versao|refaz|refaca|faz de novo|faca de novo|outra imagem igual)\\b").containsMatchIn(t)) return Command.ImageAgain
         Regex("^(mude|muda|altere|altera|troque|troca|deixe|deixa|adicione|adiciona|coloque|tire|tira)\\b(.*)$").find(t)?.let {
             return Command.ImageChange(raw.trim())
+        }
+
+        // pesquisar
+        searchRe.find(t)?.let { m ->
+            var rest = m.groupValues[2]
+            val whereMatch = whereRe.find(rest)
+            // "abra o youtube e pesquise gatos": o app citado antes também vale.
+            val where = whereMatch?.groupValues?.get(1) ?: Regex("\\b(youtube|tiktok|spotify|play store|mapa|maps)\\b").find(t)?.value
+            if (whereMatch != null) rest = rest.removeRange(whereMatch.range)
+            val term = rest.replace(Regex("^(por|sobre|de|o|a|os|as)\\s+"), "").replace(Regex("\\s+"), " ").trim()
+            if (term.isNotEmpty()) return Command.Search(term, where)
         }
 
         // abrir apps

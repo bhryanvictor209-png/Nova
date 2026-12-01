@@ -13,6 +13,7 @@ import com.nova.assistant.commands.Command
 import com.nova.assistant.commands.CommandParser
 import com.nova.assistant.control.AppOpener
 import com.nova.assistant.control.AppResolver
+import com.nova.assistant.control.SearchLauncher
 import com.nova.assistant.images.ImageGenerator
 import com.nova.assistant.overlay.OverlayService
 import com.nova.assistant.settings.NovaSettings
@@ -34,8 +35,14 @@ object CommandRouter {
     private var pendingYes: (() -> Unit)? = null
     private var pendingUntil = 0L
 
+    /** Voz do último comando falado (para conferir o proprietário em ações descobertas pelo Gemini). */
+    private var lastFromVoice = false
+    private var lastVoice: FloatArray? = null
+
     fun handle(context: Context, raw: String, fromVoice: Boolean, voice: FloatArray? = null, onlyIfClear: Boolean = false) {
         if (raw.isBlank()) return
+        lastFromVoice = fromVoice
+        lastVoice = voice
         val cmd = CommandParser.parse(raw)
         // Chamado incerto: só segue se for um comando claro (abrir app, imagem...), nunca conversa solta.
         if (onlyIfClear && (cmd is Command.Chat || cmd is Command.Hello || cmd is Command.Yes || cmd is Command.No)) return
@@ -59,11 +66,11 @@ object CommandRouter {
 
         OverlayService.overlay?.ensureVisible()
         // Três bolinhas: processando o comando.
-        NovaCore.think(450L) { execute(context, cmd) }
+        NovaCore.think(200L) { execute(context, cmd) }
     }
 
     private fun isPersonal(cmd: Command): Boolean = when (cmd) {
-        is Command.OpenApp, is Command.MakeImage, is Command.ImageAgain, is Command.ImageChange,
+        is Command.OpenApp, is Command.Search, is Command.MakeImage, is Command.ImageAgain, is Command.ImageChange,
         is Command.Busy, is Command.MissedCalls, is Command.Chat, is Command.Hide -> true
         else -> false
     }
@@ -71,6 +78,7 @@ object CommandRouter {
     private fun execute(context: Context, cmd: Command) {
         when (cmd) {
             is Command.OpenApp -> openApp(context, cmd.query, cmd.raw)
+            is Command.Search -> search(context, cmd.where, cmd.term)
             is Command.MakeImage -> {
                 if (!NovaSettings.permImages) return NovaCore.say(Phrases.get("denied"), Expression.DOUBT)
                 NovaCore.say("Certo, vou criar a imagem.", Expression.FOCUSED)
@@ -152,9 +160,21 @@ object CommandRouter {
                         }
                     }
                 }
-            }, 900L)
+            }, 500L)
         }
         if (NovaSettings.confirmBeforeOpen) ask(Phrases.get("confirmOpen", mapOf("app" to app.label)), go) else go()
+    }
+
+    private fun search(context: Context, where: String?, term: String) {
+        if (!NovaSettings.permOpenApps) return NovaCore.say(Phrases.get("denied"), Expression.DOUBT)
+        val place = SearchLauncher.search(context, where, term)
+        if (place != null) {
+            NovaCore.flashExpression(Expression.SATISFIED, 1500)
+            NovaCore.say("Pesquisando $term no $place.", Expression.HAPPY)
+        } else {
+            NovaCore.play(Motion.ERROR)
+            NovaCore.say("Não consegui fazer essa pesquisa.", Expression.SAD)
+        }
     }
 
     private fun chat(context: Context, text: String) {
@@ -166,14 +186,33 @@ object CommandRouter {
         }
         if (!NovaSettings.permChat) return NovaCore.say("A conversa com IA está desligada nas permissões. Posso abrir apps e criar imagens.", Expression.DOUBT)
         NovaCore.setProcessing(true)
-        ChatBrain.ask(text) { answer, error ->
+        val apps = AppResolver.apps(context).map { it.label }
+        ChatBrain.askSmart(text, apps) { smart, error ->
             NovaCore.setProcessing(false)
-            if (answer != null) {
-                NovaCore.say(answer, Expression.HAPPY)
-            } else {
+            if (smart == null) {
                 val hint = if (ChatBrain.usingGemini) "Confira a chave do Gemini nas configurações." else "Para conversar melhor, coloque uma chave do Gemini nas configurações."
                 NovaCore.say("Entendi: \"$text\". " + Phrases.get("chatError", mapOf("err" to hint)), Expression.SAD)
                 main.postDelayed({ NovaCore.notice("Detalhe do erro: ${error ?: "desconhecido"}") }, 3500L)
+                return@askSmart
+            }
+            if (smart.action != "responder" && lastFromVoice && NovaSettings.ownerOnly && SpeakerProfile.isEnrolled &&
+                SpeakerProfile.isOwner(lastVoice) != true
+            ) {
+                NovaCore.say(Phrases.get("notOwner"), Expression.DOUBT)
+                return@askSmart
+            }
+            when (smart.action) {
+                "abrir_app" -> openApp(context, smart.app ?: text)
+                "pesquisar" -> search(context, smart.where, smart.term ?: text)
+                "imagem" -> {
+                    if (!NovaSettings.permImages) {
+                        NovaCore.say(Phrases.get("denied"), Expression.DOUBT)
+                    } else {
+                        NovaCore.say("Certo, vou criar a imagem.", Expression.FOCUSED)
+                        ImagesActivity.open(context, smart.term ?: text, "livre", "1:1")
+                    }
+                }
+                else -> NovaCore.say(smart.answer ?: "Hmm, não sei responder isso.", Expression.HAPPY)
             }
         }
     }

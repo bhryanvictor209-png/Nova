@@ -27,6 +27,7 @@ import com.nova.assistant.core.Phrases
 import com.nova.assistant.settings.NovaSettings
 import com.nova.assistant.ui.MainActivity
 import com.nova.assistant.voice.SpeakerProfile
+import com.nova.assistant.voice.SpeechInput
 import com.nova.assistant.voice.WakeListener
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -96,6 +97,8 @@ class OverlayService : Service(), WakeListener.Listener {
     }
 
     private var ears: WakeListener? = null
+    private var speech: SpeechInput? = null
+    private var googleListening = false
     private var callReceiver: BroadcastReceiver? = null
     private var stopping = false
 
@@ -146,6 +149,8 @@ class OverlayService : Service(), WakeListener.Listener {
     private fun stopAll() {
         if (stopping) return
         stopping = true
+        speech?.cancel()
+        googleListening = false
         ears?.stop()
         ears = null
         val w = overlay
@@ -185,8 +190,52 @@ class OverlayService : Service(), WakeListener.Listener {
         overlay?.ensureVisible()
         NovaCore.play(Motion.ATTENTION)
         NovaCore.flashExpression(Expression.SURPRISED, 900)
-        if (expectingCommand) NovaCore.say(Phrases.get("listening"), Expression.HAPPY)
+        if (!expectingCommand || googleListening) return
+        NovaCore.say(Phrases.get("listening"), Expression.HAPPY)
+        listenWithGoogle()
     }
+
+    /**
+     * Depois de "NOVA" (e uma pausa), a frase seguinte é ouvida pelo reconhecimento do Android/Google,
+     * que entende muito melhor. O ouvido offline fica pausado nesse meio tempo.
+     */
+    private fun listenWithGoogle() {
+        val input = speech ?: SpeechInput(applicationContext).also { speech = it }
+        if (!input.isAvailable) return // sem Google: o ouvido offline pega a próxima frase
+        val w = ears ?: return
+        googleListening = true
+        val voice = w.lastVoice
+        val started = android.os.SystemClock.uptimeMillis()
+        val handler = android.os.Handler(mainLooper)
+        // Espera a NOVA terminar de falar "Pode falar" antes de abrir o microfone.
+        val go = object : Runnable {
+            override fun run() {
+                if (!googleListening) return
+                if (NovaCore.isSpeaking && android.os.SystemClock.uptimeMillis() - started < 4000L) {
+                    handler.postDelayed(this, 100L); return
+                }
+                w.paused = true
+                NovaCore.setProcessing(false)
+                handler.postDelayed({
+                    input.listen { text ->
+                        googleListening = false
+                        w.paused = false
+                        if (text != null && enrollment == null) {
+                            lastHeard = text
+                            notifyUi()
+                            val cmd = stripWake(text)
+                            if (cmd.isNotBlank()) CommandRouter.handle(applicationContext, cmd, fromVoice = true, voice = voice)
+                        }
+                    }
+                }, 150L)
+            }
+        }
+        handler.postDelayed(go, 200L)
+    }
+
+    /** Tira um "NOVA" repetido do começo da frase ("nova abre o youtube" -> "abre o youtube"). */
+    private fun stripWake(text: String): String =
+        text.trim().replace(Regex("^(?i)(ei|oi|ok|hey)?[ ,]*nova[ ,!.]*"), "").trim()
 
     override fun onCommand(text: String, voice: FloatArray?, onlyIfClear: Boolean) {
         if (enrollment != null) return
@@ -281,6 +330,8 @@ class OverlayService : Service(), WakeListener.Listener {
     }
 
     override fun onDestroy() {
+        speech?.cancel()
+        googleListening = false
         ears?.stop()
         ears = null
         callReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) {} }

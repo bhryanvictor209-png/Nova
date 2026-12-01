@@ -51,6 +51,12 @@ class WakeListener(
 
     val isRunning: Boolean get() = running
 
+    /** Pausado = solta o microfone (para o reconhecimento do Google poder ouvir). */
+    @Volatile var paused = false
+
+    /** Assinatura da voz da última frase ouvida (para conferir o proprietário). */
+    @Volatile var lastVoice: FloatArray? = null
+
     fun start() {
         if (running) return
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -109,6 +115,22 @@ class WakeListener(
             var needReset = false
             var mutedUntil = 0L
             while (running) {
+                if (paused) {
+                    if (audio.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                        try { audio.stop() } catch (e: Exception) {}
+                    }
+                    Thread.sleep(80)
+                    continue
+                }
+                if (audio.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    audio.startRecording()
+                    rec.reset()
+                    wakeRec?.reset()
+                    awaitingUntil = 0L
+                    wakeShown = false
+                    wakeHeardAt = 0L
+                    mutedUntil = SystemClock.uptimeMillis() + 300L
+                }
                 val n = audio.read(buf, 0, buf.size)
                 if (n <= 0) continue
                 val now = SystemClock.uptimeMillis()
@@ -144,6 +166,7 @@ class WakeListener(
                     val json = JSONObject(rec.result)
                     val text = json.optString("text", "")
                     val vec = json.optJSONArray("spk")?.let { arr -> FloatArray(arr.length()) { arr.optDouble(it).toFloat() } }
+                    if (vec != null) lastVoice = vec
                     wakeShown = false
                     val heardWake = now - wakeHeardAt < 4000L
                     wakeHeardAt = 0L

@@ -53,7 +53,7 @@ object AppOpener {
         main.postDelayed({
             val again = acc.findByLabel(app.label)
             if (again != null) flyAndTap(context, acc, app, again) else openByList(context, app)
-        }, 900L)
+        }, 700L)
     }
 
     private fun finish(r: Result) {

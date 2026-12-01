@@ -50,6 +50,57 @@ object ChatBrain {
         }
     }
 
+    /** O que o Gemini entendeu do pedido. */
+    data class Smart(val action: String, val app: String?, val where: String?, val term: String?, val answer: String?)
+
+    /**
+     * Pedido que os comandos prontos não entenderam: o Gemini interpreta (mesmo com erros
+     * de reconhecimento de voz) e diz se é para abrir um app, pesquisar, criar imagem ou responder.
+     */
+    fun askSmart(question: String, apps: List<String>, done: (Smart?, String?) -> Unit) {
+        if (!usingGemini) {
+            ask(question) { a, e -> done(a?.let { Smart("responder", null, null, null, it) }, e) }
+            return
+        }
+        val snapshot = synchronized(history) { history.toList() }
+        worker.execute {
+            var smart: Smart? = null
+            var error: String? = null
+            try {
+                val system = systemPrompt() + "\n\n" +
+                    "Você também controla o tablet. O pedido veio de reconhecimento de voz e pode ter palavras erradas: " +
+                    "descubra a intenção mais provável. Responda SOMENTE com um JSON em um destes formatos:\n" +
+                    "{\"acao\":\"abrir_app\",\"app\":\"<nome exato de um app da lista>\"}\n" +
+                    "{\"acao\":\"pesquisar\",\"onde\":\"youtube|google|tiktok|spotify|mapa|play store\",\"termo\":\"<o que pesquisar>\"}\n" +
+                    "{\"acao\":\"imagem\",\"termo\":\"<descrição da imagem>\"}\n" +
+                    "{\"acao\":\"responder\",\"texto\":\"<sua resposta falada, curta, em português>\"}\n" +
+                    "Apps instalados: " + apps.take(120).joinToString(", ")
+                val raw = askGemini(question, snapshot, system, json = true)
+                val o = try { JSONObject(raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()) } catch (e: Exception) { null }
+                smart = if (o == null) {
+                    Smart("responder", null, null, null, cleanForSpeech(raw))
+                } else {
+                    Smart(
+                        o.optString("acao", "responder"),
+                        o.optString("app").takeIf { it.isNotBlank() },
+                        o.optString("onde").takeIf { it.isNotBlank() },
+                        o.optString("termo").takeIf { it.isNotBlank() },
+                        o.optString("texto").takeIf { it.isNotBlank() }?.let { cleanForSpeech(it) }
+                    )
+                }
+                val said = smart?.answer
+                if (said != null) synchronized(history) {
+                    history.add("user" to question)
+                    history.add("model" to said)
+                    while (history.size > 12) history.removeAt(0)
+                }
+            } catch (e: Exception) {
+                error = e.message ?: "falha de conexão"
+            }
+            main.post { done(smart, error) }
+        }
+    }
+
     private fun systemPrompt(): String {
         val name = NovaSettings.userName
         val style = when (NovaSettings.style) {
@@ -73,16 +124,21 @@ object ChatBrain {
     /** Como a chave é enviada: 0 = cabeçalho x-goog-api-key, 1 = ?key=, 2 = Authorization: Bearer. */
     @Volatile private var authMode = 0
 
-    private fun askGemini(question: String, past: List<Pair<String, String>>): String {
+    private fun askGemini(question: String, past: List<Pair<String, String>>, system: String = systemPrompt(), json: Boolean = false): String {
         val contents = JSONArray()
         for ((role, text) in past) {
             contents.put(JSONObject().put("role", role).put("parts", JSONArray().put(JSONObject().put("text", text))))
         }
         contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", question))))
         val body = JSONObject()
-            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt()))))
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
             .put("contents", contents)
-            .put("generationConfig", JSONObject().put("maxOutputTokens", 400).put("temperature", 0.8))
+            .put(
+                "generationConfig",
+                JSONObject().put("maxOutputTokens", 500).put("temperature", 0.7).also {
+                    if (json) it.put("responseMimeType", "application/json")
+                }
+            )
             .toString()
 
         var model = NovaSettings.geminiModel.removePrefix("models/")
