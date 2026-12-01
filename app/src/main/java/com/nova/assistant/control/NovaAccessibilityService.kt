@@ -68,7 +68,7 @@ class NovaAccessibilityService : AccessibilityService() {
      * Procura na tela um item visível com o nome pedido (texto ou descrição).
      * Ignora a própria NOVA.
      */
-    fun findByLabel(label: String): AccessibilityNodeInfo? {
+    fun findByLabel(label: String, minScore: Int = 2): AccessibilityNodeInfo? {
         val target = AppResolver.norm(label)
         if (target.isEmpty()) return null
         val roots = ArrayList<AccessibilityNodeInfo>()
@@ -101,7 +101,20 @@ class NovaAccessibilityService : AccessibilityService() {
                 }
             }
         }
-        return best
+        return if (bestScore >= minScore) best else null
+    }
+
+    /** Pacote da tela inicial (launcher) do aparelho. */
+    fun homePackage(): String? = try {
+        val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        packageManager.resolveActivity(i, 0)?.activityInfo?.packageName
+    } catch (e: Exception) {
+        null
+    }
+
+    fun isOnHomeScreen(): Boolean {
+        val home = homePackage() ?: return false
+        return currentPackage() == home
     }
 
     private fun matchScore(n: AccessibilityNodeInfo, target: String): Int {

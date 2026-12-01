@@ -38,12 +38,17 @@ object AppOpener {
             verify(app, start) { ok -> finish(if (ok) Result.OPENED_BY_LIST else Result.FAILED) }
             return
         }
-        val node = acc.findByLabel(app.label)
-        if (node != null) {
-            flyAndTap(context, acc, app, node)
+        // Os ícones ficam na tela inicial: se já estiver nela, procura direto.
+        if (acc.isOnHomeScreen()) {
+            val node = acc.findByLabel(app.label)
+            if (node != null) {
+                flyAndTap(context, acc, app, node)
+                return
+            }
+            openByList(context, app)
             return
         }
-        // Não está na tela atual: vai para a tela inicial e procura de novo.
+        // Em outro app: vai para a tela inicial e procura lá.
         acc.goHome()
         main.postDelayed({
             val again = acc.findByLabel(app.label)

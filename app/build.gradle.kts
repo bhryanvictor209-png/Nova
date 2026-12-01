@@ -15,6 +15,11 @@ android {
         targetSdk = 35
         versionCode = 3
         versionName = "1.0.0"
+
+        // Tablets e celulares Android usam processadores ARM: deixa o app menor.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     // Chave de assinatura fixa: assim cada nova versão instala por cima da anterior
