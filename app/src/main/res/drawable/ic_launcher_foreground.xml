@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ícone da NOVA: esfera azul/roxa, tela escura, olhos e boca ciano, módulos laterais -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- módulos laterais -->
+    <path android:fillColor="#FF3A49D8" android:pathData="M30,54m-6,0a6,10 0,1 1,12 0a6,10 0,1 1,-12 0" />
+    <path android:fillColor="#FF3A49D8" android:pathData="M78,54m-6,0a6,10 0,1 1,12 0a6,10 0,1 1,-12 0" />
+    <path android:strokeColor="#FF3EE8FF" android:strokeWidth="1.6" android:fillColor="#00000000"
+        android:pathData="M29,54m-3,0a3,6 0,1 1,6 0a3,6 0,1 1,-6 0" />
+    <path android:strokeColor="#FF3EE8FF" android:strokeWidth="1.6" android:fillColor="#00000000"
+        android:pathData="M79,54m-3,0a3,6 0,1 1,6 0a3,6 0,1 1,-6 0" />
+    <!-- casco -->
+    <path android:fillColor="#FF4A3FD8" android:pathData="M54,54m-22,0a22,22 0,1 1,44 0a22,22 0,1 1,-44 0" />
+    <!-- tela de vidro -->
+    <path android:fillColor="#FF080D2A" android:pathData="M54,54m-17,0a17,17 0,1 1,34 0a17,17 0,1 1,-34 0" />
+    <!-- faixas ciano -->
+    <path android:strokeColor="#FF3EE8FF" android:strokeWidth="2" android:strokeLineCap="round"
+        android:pathData="M48,34.5L60,34.5" />
+    <path android:strokeColor="#FF3EE8FF" android:strokeWidth="2" android:strokeLineCap="round"
+        android:pathData="M49,73.5L59,73.5" />
+    <!-- olhos -->
+    <path android:fillColor="#FFA6F8FF" android:pathData="M47,52m-3,0a3,5 0,1 1,6 0a3,5 0,1 1,-6 0" />
+    <path android:fillColor="#FFA6F8FF" android:pathData="M61,52m-3,0a3,5 0,1 1,6 0a3,5 0,1 1,-6 0" />
+    <!-- boca -->
+    <path android:strokeColor="#FFA6F8FF" android:strokeWidth="1.6" android:strokeLineCap="round"
+        android:pathData="M51,62L57,62" />
+</vector>
