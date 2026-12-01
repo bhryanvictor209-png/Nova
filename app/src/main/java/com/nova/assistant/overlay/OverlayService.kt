@@ -188,9 +188,9 @@ class OverlayService : Service(), WakeListener.Listener {
         if (expectingCommand) NovaCore.say(Phrases.get("listening"), Expression.HAPPY)
     }
 
-    override fun onCommand(text: String, voice: FloatArray?) {
+    override fun onCommand(text: String, voice: FloatArray?, onlyIfClear: Boolean) {
         if (enrollment != null) return
-        CommandRouter.handle(applicationContext, text, fromVoice = true, voice = voice)
+        CommandRouter.handle(applicationContext, text, fromVoice = true, voice = voice, onlyIfClear = onlyIfClear)
     }
 
     override fun onHeard(text: String, voice: FloatArray?) {

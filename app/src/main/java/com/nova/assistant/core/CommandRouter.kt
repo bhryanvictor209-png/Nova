@@ -34,9 +34,11 @@ object CommandRouter {
     private var pendingYes: (() -> Unit)? = null
     private var pendingUntil = 0L
 
-    fun handle(context: Context, raw: String, fromVoice: Boolean, voice: FloatArray? = null) {
+    fun handle(context: Context, raw: String, fromVoice: Boolean, voice: FloatArray? = null, onlyIfClear: Boolean = false) {
         if (raw.isBlank()) return
         val cmd = CommandParser.parse(raw)
+        // Chamado incerto: só segue se for um comando claro (abrir app, imagem...), nunca conversa solta.
+        if (onlyIfClear && (cmd is Command.Chat || cmd is Command.Hello || cmd is Command.Yes || cmd is Command.No)) return
 
         // Respostas a uma pergunta da NOVA.
         if (pendingYes != null && SystemClock.uptimeMillis() < pendingUntil && (cmd is Command.Yes || cmd is Command.No)) {

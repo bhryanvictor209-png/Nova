@@ -34,7 +34,8 @@ class WakeListener(
     interface Listener {
         /** [expectingCommand] = disse só "NOVA" e a próxima frase será o comando. */
         fun onWake(expectingCommand: Boolean)
-        fun onCommand(text: String, voice: FloatArray?)
+        /** [onlyIfClear] = o nome "NOVA" foi ouvido só pelo detector; execute apenas comandos claros. */
+        fun onCommand(text: String, voice: FloatArray?, onlyIfClear: Boolean)
         fun onHeard(text: String, voice: FloatArray?)
         fun onStatus(status: String)
     }
@@ -80,11 +81,14 @@ class WakeListener(
         var model: Model? = null
         var spk: SpeakerModel? = null
         var rec: Recognizer? = null
+        var wakeRec: Recognizer? = null
         var audio: AudioRecord? = null
         try {
             model = Model(modelDir.absolutePath)
             spk = try { if (spkDir != null) SpeakerModel(spkDir.absolutePath) else null } catch (e: Exception) { null }
             rec = if (spk != null) Recognizer(model, SAMPLE_RATE.toFloat(), spk) else Recognizer(model, SAMPLE_RATE.toFloat())
+            // Segundo reconhecedor, só com a palavra "nova": bem mais sensível para perceber o chamado.
+            wakeRec = try { Recognizer(model, SAMPLE_RATE.toFloat(), "[\"nova\", \"[unk]\"]") } catch (e: Exception) { null }
 
             val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             audio = AudioRecord(
@@ -101,41 +105,84 @@ class WakeListener(
             val buf = ByteArray(4096)
             var awaitingUntil = 0L
             var wakeShown = false
+            var wakeHeardAt = 0L
+            var needReset = false
             var mutedUntil = 0L
             while (running) {
                 val n = audio.read(buf, 0, buf.size)
                 if (n <= 0) continue
                 val now = SystemClock.uptimeMillis()
+                // Enquanto a NOVA fala (e um instante depois), não escuta, para não ouvir a si mesma.
                 if (NovaCore.isSpeaking) {
                     mutedUntil = now + 600L
+                    needReset = true
+                    if (awaitingUntil > 0L) awaitingUntil = now + 9000L
                     continue
                 }
-                if (now < mutedUntil) {
-                    if (now + 50L >= mutedUntil) rec.reset()
-                    continue
+                if (now < mutedUntil) continue
+                if (needReset) {
+                    needReset = false
+                    rec.reset()
+                    wakeRec?.reset()
                 }
+
+                // Detector da palavra "nova".
+                val w = wakeRec
+                if (w != null) {
+                    val wFinal = w.acceptWaveForm(buf, n)
+                    val wText = JSONObject(if (wFinal) w.result else w.partialResult).let { it.optString("text", it.optString("partial", "")) }
+                    if (wText.split(" ").any { it == "nova" }) {
+                        if (wakeHeardAt < now - 3000L) wakeHeardAt = now
+                        if (!wakeShown) {
+                            wakeShown = true
+                            post { listener.onWake(false) }
+                        }
+                    }
+                }
+
                 if (rec.acceptWaveForm(buf, n)) {
                     val json = JSONObject(rec.result)
                     val text = json.optString("text", "")
                     val vec = json.optJSONArray("spk")?.let { arr -> FloatArray(arr.length()) { arr.optDouble(it).toFloat() } }
                     wakeShown = false
-                    if (text.isBlank()) continue
+                    val heardWake = now - wakeHeardAt < 4000L
+                    wakeHeardAt = 0L
+                    if (text.isBlank()) {
+                        if (heardWake) {
+                            awaitingUntil = now + 9000L
+                            post { listener.onWake(true) }
+                        }
+                        continue
+                    }
                     val words = AppResolver.norm(text).split(" ").filter { it.isNotBlank() }
                     post { listener.onHeard(text, vec) }
                     val idx = words.indexOfFirst { it in WAKE_WORDS }
-                    if (idx >= 0) {
-                        val command = words.drop(idx + 1).joinToString(" ")
-                        if (command.isBlank()) {
-                            awaitingUntil = now + 8000L
-                            post { listener.onWake(true) }
-                        } else {
-                            awaitingUntil = 0L
-                            post { listener.onCommand(command, vec) }
+                    when {
+                        idx >= 0 -> {
+                            val command = words.drop(idx + 1).joinToString(" ")
+                            if (command.isBlank()) {
+                                awaitingUntil = now + 9000L
+                                post { listener.onWake(true) }
+                            } else {
+                                awaitingUntil = 0L
+                                post { listener.onCommand(command, vec, false) }
+                            }
                         }
-                    } else if (now < awaitingUntil) {
-                        awaitingUntil = 0L
-                        val command = words.joinToString(" ")
-                        post { listener.onCommand(command, vec) }
+                        now < awaitingUntil -> {
+                            awaitingUntil = 0L
+                            val command = words.joinToString(" ")
+                            post { listener.onCommand(command, vec, false) }
+                        }
+                        heardWake -> {
+                            // O detector ouviu "NOVA", mas a frase saiu um pouco diferente: só comandos claros.
+                            val full = words.joinToString(" ")
+                            if (words.size <= 1) {
+                                awaitingUntil = now + 9000L
+                                post { listener.onWake(true) }
+                            } else {
+                                post { listener.onCommand(full, vec, true) }
+                            }
+                        }
                     }
                 } else if (!wakeShown) {
                     val partial = JSONObject(rec.partialResult).optString("partial", "")
@@ -152,6 +199,7 @@ class WakeListener(
             try { audio?.stop() } catch (e: Exception) {}
             try { audio?.release() } catch (e: Exception) {}
             try { rec?.close() } catch (e: Exception) {}
+            try { wakeRec?.close() } catch (e: Exception) {}
             try { spk?.close() } catch (e: Exception) {}
             try { model?.close() } catch (e: Exception) {}
             post { listener.onStatus("Escuta desligada") }
