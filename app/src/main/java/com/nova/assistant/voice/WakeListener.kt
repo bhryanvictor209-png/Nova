@@ -14,7 +14,7 @@ import com.nova.assistant.core.NovaCore
 import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
-import org.vosk.SpkModel
+import org.vosk.SpeakerModel
 import kotlin.math.max
 
 /**
@@ -78,12 +78,12 @@ class WakeListener(
         val spkDir = ModelStore.ensure(context, "model-spk")
 
         var model: Model? = null
-        var spk: SpkModel? = null
+        var spk: SpeakerModel? = null
         var rec: Recognizer? = null
         var audio: AudioRecord? = null
         try {
             model = Model(modelDir.absolutePath)
-            spk = try { if (spkDir != null) SpkModel(spkDir.absolutePath) else null } catch (e: Exception) { null }
+            spk = try { if (spkDir != null) SpeakerModel(spkDir.absolutePath) else null } catch (e: Exception) { null }
             rec = if (spk != null) Recognizer(model, SAMPLE_RATE.toFloat(), spk) else Recognizer(model, SAMPLE_RATE.toFloat())
 
             val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
