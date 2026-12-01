@@ -30,8 +30,48 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
+      - name: Guardar modelos de voz entre compilações
+        uses: actions/cache@v4
+        with:
+          path: vosk-models
+          key: vosk-pt-0.3-spk-0.4
+
+      - name: Baixar modelos de voz (Vosk, português e locutor)
+        run: |
+          mkdir -p vosk-models
+          cd vosk-models
+          if [ ! -d vosk-model-small-pt-0.3 ]; then
+            curl -fL --retry 3 -o pt.zip https://alphacephei.com/vosk/models/vosk-model-small-pt-0.3.zip
+            unzip -q pt.zip && rm pt.zip
+          fi
+          if [ ! -d vosk-model-spk-0.4 ]; then
+            curl -fL --retry 3 -o spk.zip https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip
+            unzip -q spk.zip && rm spk.zip
+          fi
+          cd ..
+          mkdir -p app/src/main/assets
+          rm -rf app/src/main/assets/model-pt app/src/main/assets/model-spk
+          cp -r vosk-models/vosk-model-small-pt-0.3 app/src/main/assets/model-pt
+          cp -r vosk-models/vosk-model-spk-0.4 app/src/main/assets/model-spk
+          du -sh app/src/main/assets/*
+
       - name: Compilar o APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+
+      - name: Mostrar erros da compilação
+        if: failure()
+        run: |
+          if [ -f build.log ]; then
+            grep -E "^e: |What went wrong|^> |error:|Could not|Unresolved|not found" build.log | head -60 > erros.txt || true
+            python3 - <<'PY'
+          lines = open("erros.txt", encoding="utf-8", errors="replace").read().splitlines()
+          for i in range(0, len(lines), 6):
+              chunk = "%0A".join(l.replace("%", "%25").replace("\r", "") for l in lines[i:i+6])
+              print("::error title=Erro " + str(i // 6 + 1) + "::" + chunk)
+          PY
+          fi
 
       - name: Publicar o APK em Releases
         env:
@@ -41,7 +81,7 @@ jobs:
           gh release delete nova-apk --yes --cleanup-tag || true
           gh release create nova-apk NOVA.apk \
             --title "NOVA - versão ${{ github.run_number }}" \
-            --notes "Baixe o arquivo NOVA.apk abaixo e instale no tablet."
+            --notes "Baixe o arquivo NOVA.apk abaixo e instale no tablet (por cima da versão anterior)."
 
       - name: Guardar o APK também em Artifacts
         uses: actions/upload-artifact@v5

@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">NOVA</string>
+    <string name="accessibility_label">NOVA (controle por voz)</string>
+    <string name="accessibility_description">Permite que a NOVA encontre os ícones e botões visíveis na tela e toque neles quando você pede por voz, como \"NOVA, entre no TikTok\". A NOVA usa isso só para executar os seus comandos e conferir se deram certo. Ela não lê nem guarda suas mensagens e não envia nada da tela para a internet.</string>
 </resources>

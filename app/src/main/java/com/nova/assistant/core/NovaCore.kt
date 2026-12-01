@@ -1,14 +1,18 @@
 package com.nova.assistant.core
 
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.widget.Toast
 import com.nova.assistant.avatar.Expression
 import com.nova.assistant.avatar.EyeMode
 import com.nova.assistant.avatar.LipSyncPlayer
 import com.nova.assistant.avatar.MouthShape
 import com.nova.assistant.avatar.Motion
 import com.nova.assistant.avatar.NovaAvatarView
+import com.nova.assistant.voice.VoiceManager
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Controlador central do avatar.
@@ -37,6 +41,32 @@ object NovaCore {
 
     /** Sincronização da boca com a voz. */
     val lipSync = LipSyncPlayer()
+
+    /** Contexto do aplicativo (definido em NovaApp). */
+    lateinit var appContext: Context
+
+    /** true enquanto a tela principal da NOVA está aberta na frente. */
+    @Volatile var appInForeground = false
+
+    private val replyListeners = CopyOnWriteArrayList<(String) -> Unit>()
+
+    fun addReplyListener(l: (String) -> Unit) { replyListeners.add(l) }
+    fun removeReplyListener(l: (String) -> Unit) { replyListeners.remove(l) }
+
+    /**
+     * A NOVA responde: fala em voz alta, mostra o texto na tela do app
+     * e, se o app estiver fechado, mostra o texto num aviso rápido.
+     */
+    fun say(text: String, expression: Expression? = null) {
+        runOnMain {
+            if (expression != null) flashExpression(expression, 2400)
+            VoiceManager.speak(text)
+            replyListeners.forEach { it(text) }
+            if (!appInForeground) {
+                try { Toast.makeText(appContext, "NOVA: $text", Toast.LENGTH_LONG).show() } catch (e: Exception) {}
+            }
+        }
+    }
 
     val isSpeaking: Boolean get() = lipSync.isActive
 
@@ -69,6 +99,12 @@ object NovaCore {
 
     fun setProcessing(on: Boolean) {
         processing = on
+    }
+
+    /** Mostra o rosto "pensando" (três bolinhas) enquanto [block] não terminar. */
+    fun think(ms: Long, then: () -> Unit) {
+        setProcessing(true)
+        main.postDelayed({ setProcessing(false); then() }, ms)
     }
 
     /** Animação contínua que o corpo deve fazer agora. */

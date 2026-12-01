@@ -3,16 +3,40 @@
 
     <!-- Exibir a NOVA por cima de outros aplicativos -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <!-- Manter a NOVA flutuante ativa (serviço em primeiro plano) -->
+    <!-- Manter a NOVA ativa com o app fechado (serviço em primeiro plano) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- Aviso fixo "NOVA está ativa" (Android 13+) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Ouvir a palavra "NOVA" e os comandos (reconhecimento feito no próprio aparelho) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Conversa com IA e criação de imagens -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Pedir para o Android não desligar a NOVA para economizar bateria -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Modo ocupado (só funciona se o usuário ligar e permitir) -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- Salvar imagens na galeria no Android 9 ou anterior -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
-    <!-- Necessário no Android 11+ para encontrar o mecanismo de voz (TTS) -->
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
     <queries>
+        <!-- Encontrar o mecanismo de voz (TTS) -->
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <!-- Ver quais apps estão instalados, para abri-los por comando -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
         </intent>
     </queries>
 
@@ -35,13 +59,33 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.ImagesActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:label="Criar imagens"
+            android:windowSoftInputMode="adjustResize" />
+
         <service
             android:name=".overlay.OverlayService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse|microphone">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Avatar flutuante da assistente NOVA exibido sobre outros apps a pedido do usuario" />
+        </service>
+
+        <service
+            android:name=".control.NovaAccessibilityService"
+            android:exported="true"
+            android:label="@string/accessibility_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_config" />
         </service>
 
     </application>

@@ -2,6 +2,7 @@ package com.nova.assistant.ui
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -20,6 +21,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
+import android.text.InputType
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -35,6 +37,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Spinner
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import com.nova.assistant.avatar.Expression
@@ -43,9 +46,13 @@ import com.nova.assistant.avatar.FlightController
 import com.nova.assistant.avatar.MouthShape
 import com.nova.assistant.avatar.Motion
 import com.nova.assistant.avatar.NovaAvatarView
+import com.nova.assistant.busy.BusyMode
+import com.nova.assistant.control.NovaAccessibilityService
+import com.nova.assistant.core.CommandRouter
 import com.nova.assistant.core.NovaCore
 import com.nova.assistant.overlay.OverlayService
 import com.nova.assistant.settings.NovaSettings
+import com.nova.assistant.voice.SpeakerProfile
 import com.nova.assistant.voice.VoiceManager
 import kotlin.math.hypot
 import kotlin.math.max
@@ -80,6 +87,25 @@ class MainActivity : Activity() {
     private val testRunnables = mutableListOf<Runnable>()
     private var targetHit = false
     private var voiceNames: List<String> = emptyList()
+
+    // ---- comandos de voz, voz do proprietário, conversa e modo ocupado
+    private lateinit var micStatus: TextView
+    private lateinit var accStatus: TextView
+    private lateinit var listenStatus: TextView
+    private lateinit var heardStatus: TextView
+    private lateinit var ownerStatus: TextView
+    private lateinit var busyStatus: TextView
+    private lateinit var cmdInput: EditText
+    private var enrollStep = -1
+    private val enrollPhrases = listOf(
+        "NOVA, que horas são?",
+        "NOVA, abra o YouTube.",
+        "Bom dia, NOVA, tudo bem com você?",
+        "NOVA, crie uma imagem de um gato.",
+        "NOVA, me conte uma curiosidade."
+    )
+    private val uiListener: () -> Unit = { runOnUiThread { updateVoiceUi() } }
+    private val replyListener: (String) -> Unit = { text -> runOnUiThread { showCaption(text) } }
 
     private val introText = "Olá! Eu sou a NOVA, sua assistente pessoal. " +
         "Posso conversar com você, abrir aplicativos e ajudar no seu dia."
@@ -123,11 +149,23 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        NovaCore.appInForeground = true
+        OverlayService.addUiListener(uiListener)
+        NovaCore.addReplyListener(replyListener)
         updatePermissionStatus()
         updateVoiceStatus()
+        updateVoiceUi()
+    }
+
+    override fun onPause() {
+        NovaCore.appInForeground = false
+        OverlayService.removeUiListener(uiListener)
+        NovaCore.removeReplyListener(replyListener)
+        super.onPause()
     }
 
     override fun onDestroy() {
+        if (enrollStep >= 0) stopEnrollment(false)
         handler.removeCallbacksAndMessages(null)
         previewFlight.cancel()
         super.onDestroy()
@@ -136,6 +174,11 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         updatePermissionStatus()
+        if (requestCode == 20 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            NovaSettings.listenEnabled = true
+            startNova()
+        }
+        updateVoiceUi()
     }
 
     // ================================================================== prévia da NOVA
@@ -315,12 +358,12 @@ class MainActivity : Activity() {
         }
 
         col.addView(TextView(this).apply {
-            text = "NOVA • Etapa 1"
+            text = "NOVA"
             setTextColor(Color.WHITE)
             textSize = 24f
             typeface = Typeface.DEFAULT_BOLD
         })
-        label(col, "Avatar 3D animado, NOVA flutuante sobre os apps e voz com boca sincronizada.")
+        label(col, "Sua assistente pessoal. Diga \"NOVA\" ou use os botões abaixo.")
 
         // ---------- permissões ----------
         val perm = section(col, "Permissões")
@@ -344,10 +387,124 @@ class MainActivity : Activity() {
         val ov = section(col, "NOVA flutuante")
         val ovGrid = grid(ov, 2)
         button(ovGrid, "Mostrar sobre os apps") { showOverlay() }
-        button(ovGrid, "Ocultar") { OverlayService.hide(this) }
+        button(ovGrid, "Esconder") { OverlayService.hideAvatar(this) }
         button(ovGrid, "Voar pela tela") { overlayTour() }
         button(ovGrid, "Chamar atenção") { NovaCore.play(Motion.ATTENTION) }
-        label(ov, "Na NOVA flutuante: arraste para mover • toque para abrir este app • segure para ocultar.", 12f)
+        button(ov, "Desligar a NOVA (para de ouvir)") { OverlayService.stop(this) }
+        label(ov, "Na NOVA flutuante: arraste para mover • toque para abrir este app • segure para esconder (ela continua ouvindo).", 12f)
+
+        // ---------- comandos de voz e controle do Android ----------
+        val vc = section(col, "Comandos de voz e controle")
+        label(vc, "Com tudo ligado, você pode sair do app e dizer: \"NOVA, entre no TikTok\". A NOVA aparece, voa até o ícone e abre o app.", 13f)
+        micStatus = label(vc, "", 13f)
+        accStatus = label(vc, "", 13f)
+        listenStatus = label(vc, "", 13f)
+        heardStatus = label(vc, "", 12f)
+        val vg = grid(vc, 2)
+        button(vg, "1. Permitir microfone") { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 20) }
+        button(vg, "2. Ativar controle") { openAccessibility() }
+        button(vg, "Liberar config. restritas") { openAppDetails() }
+        button(vg, "Não economizar bateria") { askBattery() }
+        button(vg, "Ligar escuta \"NOVA\"") { NovaSettings.listenEnabled = true; startNova() }
+        button(vg, "Desligar escuta") { NovaSettings.listenEnabled = false; OverlayService.refresh(this); updateVoiceUi() }
+        label(
+            vc,
+            "Se a NOVA aparecer cinza em Acessibilidade: toque em \"Liberar config. restritas\", depois no menu ⋮ no canto de cima e em \"Permitir configurações restritas\". Volte e ative a NOVA em Acessibilidade.",
+            12f
+        )
+        cmdInput = EditText(this).apply {
+            hint = "Digite um comando (ex.: entre no YouTube)"
+            setTextColor(Color.WHITE)
+            setHintTextColor(textSoft)
+            textSize = 15f
+        }
+        vc.addView(cmdInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val cg = grid(vc, 3)
+        button(cg, "Executar") { runCommand(cmdInput.text.toString()); cmdInput.setText("") }
+        button(cg, "Abrir o TikTok") { runCommand("entre no TikTok") }
+        button(cg, "Que horas são?") { runCommand("que horas são") }
+
+        // ---------- voz do proprietário ----------
+        val own = section(col, "Minha voz (proprietário)")
+        ownerStatus = label(own, "", 13f)
+        label(
+            own,
+            "A NOVA aprende a sua voz com 5 frases, sem guardar gravações. Com \"Só minha voz\" ligado, comandos pessoais de outras vozes são recusados. A voz não é uma senha: ações sensíveis continuam pedindo confirmação.",
+            12f
+        )
+        val og = grid(own, 2)
+        button(og, "Cadastrar minha voz") { startEnrollment() }
+        button(og, "Cancelar cadastro") { stopEnrollment(false) }
+        button(og, "Só minha voz: ligar") {
+            if (!SpeakerProfile.isEnrolled) toast("Cadastre sua voz primeiro.") else NovaSettings.ownerOnly = true
+            updateVoiceUi()
+        }
+        button(og, "Qualquer voz: ligar") { NovaSettings.ownerOnly = false; updateVoiceUi() }
+        button(og, "Apagar minha voz") { SpeakerProfile.clear(); NovaSettings.ownerOnly = false; updateVoiceUi() }
+        seek(own, "Rigor do reconhecimento", 20, 90, (NovaSettings.ownerThreshold * 100).toInt(), { "$it%" }) {
+            NovaSettings.ownerThreshold = it / 100f
+        }
+        label(own, "Modo de teste: fale qualquer frase com \"NOVA\" e veja abaixo de \"Comandos de voz\" o que ela ouviu e a semelhança com a sua voz.", 12f)
+
+        // ---------- imagens ----------
+        val imgs = section(col, "Criar imagens")
+        label(imgs, "Peça por voz (\"NOVA, crie uma imagem de um dragão em 3D\") ou abra a tela de criação.", 13f)
+        button(imgs, "Abrir criação de imagens") { ImagesActivity.openEmpty(this) }
+
+        // ---------- conversa e personalidade ----------
+        val br = section(col, "Conversa e personalidade")
+        val nameInput = edit(br, "Como a NOVA deve te chamar", NovaSettings.userName)
+        label(br, "Jeito de falar", 13f)
+        val styleKeys = listOf("amigavel", "formal", "divertida")
+        val styleSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_item, listOf("Amigável", "Elegante e formal", "Divertida"))
+                .also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            setSelection(styleKeys.indexOf(NovaSettings.style).coerceAtLeast(0))
+        }
+        br.addView(styleSpinner)
+        val instrInput = edit(br, "Instruções de personalidade (opcional)", NovaSettings.customInstructions, 3)
+        val keyInput = edit(br, "Chave do Gemini (opcional)", NovaSettings.geminiKey)
+        keyInput.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        val modelInput = edit(br, "Modelo do Gemini", NovaSettings.geminiModel)
+        label(
+            br,
+            "Sem chave, a NOVA conversa usando um serviço gratuito sem cadastro (mais lento). Com uma chave gratuita do Gemini (aistudio.google.com), a conversa fica melhor. O serviço escolhido tem regras próprias, que o app não consegue mudar.",
+            12f
+        )
+        val bg = grid(br, 2)
+        button(bg, "Salvar") {
+            NovaSettings.userName = nameInput.text.toString()
+            NovaSettings.style = styleKeys[styleSpinner.selectedItemPosition.coerceIn(0, 2)]
+            NovaSettings.customInstructions = instrInput.text.toString()
+            NovaSettings.geminiKey = keyInput.text.toString()
+            NovaSettings.geminiModel = modelInput.text.toString()
+            toast("Personalidade salva.")
+        }
+        button(bg, "Testar conversa") { runCommand("me conte uma curiosidade curta sobre o espaço") }
+
+        // ---------- autonomia e permissões ----------
+        val perm2 = section(col, "Autonomia e permissões")
+        switch(perm2, "Pode abrir aplicativos", NovaSettings.permOpenApps) { NovaSettings.permOpenApps = it }
+        switch(perm2, "Pode criar imagens", NovaSettings.permImages) { NovaSettings.permImages = it }
+        switch(perm2, "Pode conversar com IA na internet", NovaSettings.permChat) { NovaSettings.permChat = it }
+        switch(perm2, "Perguntar antes de abrir um app", NovaSettings.confirmBeforeOpen) { NovaSettings.confirmBeforeOpen = it }
+        label(perm2, "A NOVA nunca faz compras e nunca envia mensagens sem você ligar a função e confirmar.", 12f)
+
+        // ---------- modo ocupado ----------
+        val busy = section(col, "Modo ocupado (ligações)")
+        busyStatus = label(busy, "", 13f)
+        label(
+            busy,
+            "O Android não deixa apps falarem dentro de uma ligação. No modo ocupado, a NOVA recusa a ligação, responde por SMS com a mensagem abaixo e depois te conta quem ligou. Funciona enquanto a NOVA estiver ativa.",
+            12f
+        )
+        val busyMsg = edit(busy, "Mensagem enviada por SMS", NovaSettings.busyMessage, 3)
+        val bz = grid(busy, 2)
+        button(bz, "Permitir ligações e SMS") { requestPermissions(BusyMode.PERMISSIONS, 40) }
+        button(bz, "Salvar mensagem") { NovaSettings.busyMessage = busyMsg.text.toString(); toast("Mensagem salva.") }
+        button(bz, "Ligar modo ocupado") { confirmBusy() }
+        button(bz, "Desligar") { NovaSettings.busyEnabled = false; updateVoiceUi() }
+        button(bz, "Quem ligou?") { BusyMode.reportMissed(this) }
 
         // ---------- voz ----------
         val talk = section(col, "Conversa e voz")
@@ -457,14 +614,13 @@ class MainActivity : Activity() {
         button(voiceGrid, "Instalar vozes") { openTtsInstall() }
 
         // ---------- próximas etapas ----------
-        val next = section(col, "Próximas etapas")
+        val next = section(col, "Sobre esta versão")
         label(
             next,
-            "2 • Controle do Android (Acessibilidade): voar até o ícone do TikTok e abrir.\n" +
-                "3 • Comandos de voz e a palavra \"NOVA\".\n" +
-                "4 • Reconhecimento da voz do proprietário.\n" +
-                "5 • Criação de imagens.\n" +
-                "6 • Conversa com IA, personalidade, autonomia e permissões.",
+            "NOVA versão 1.0: avatar 3D, NOVA flutuante, palavra \"NOVA\" com o app fechado, " +
+                "abrir apps voando até o ícone, voz do proprietário, imagens, conversa com IA, " +
+                "personalidade, permissões e modo ocupado.\n" +
+                "Reconhecimento de voz e da sua voz funcionam sem internet. Imagens e conversa usam a internet.",
             13f
         )
         return col
@@ -676,7 +832,174 @@ class MainActivity : Activity() {
         voiceSpinner.setSelection(max(0, idx))
     }
 
+    // ================================================================== voz, controle e modo ocupado
+
+    private fun startNova() {
+        if (!Settings.canDrawOverlays(this)) {
+            toast("Primeiro permita \"Exibir sobre outros apps\" para a NOVA.")
+            openOverlaySettings()
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 20)
+            return
+        }
+        OverlayService.show(this)
+        handler.postDelayed({ updateVoiceUi() }, 600L)
+    }
+
+    private fun runCommand(text: String) {
+        if (text.isBlank()) return
+        showCaption(text)
+        if (!OverlayService.isRunning && Settings.canDrawOverlays(this)) {
+            OverlayService.show(this)
+            handler.postDelayed({ CommandRouter.handle(applicationContext, text, fromVoice = false) }, 900L)
+        } else {
+            CommandRouter.handle(applicationContext, text, fromVoice = false)
+        }
+    }
+
+    private fun openAccessibility() {
+        try {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            toast("Procure \"NOVA\" na lista e ative.")
+        } catch (e: Exception) {
+            toast("Abra Configurações > Acessibilidade > NOVA")
+        }
+    }
+
+    private fun openAppDetails() {
+        try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            toast("Toque no menu ⋮ no canto de cima e em \"Permitir configurações restritas\".")
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun askBattery() {
+        try {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        } catch (e: Exception) {
+            try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (e2: Exception) {}
+        }
+    }
+
+    private fun confirmBusy() {
+        if (!BusyMode.isSupported(this)) { toast("Este aparelho não recebe ligações de celular."); return }
+        if (!BusyMode.hasPermissions(this)) { requestPermissions(BusyMode.PERMISSIONS, 40); return }
+        AlertDialog.Builder(this)
+            .setTitle("Ligar o modo ocupado?")
+            .setMessage("A NOVA vai recusar as ligações recebidas e responder por SMS com a sua mensagem, enquanto estiver ativa.")
+            .setPositiveButton("Ligar") { _, _ ->
+                NovaSettings.busyEnabled = true
+                startNova()
+                updateVoiceUi()
+                NovaCore.say("Modo ocupado ligado. Eu cuido das ligações.", Expression.SATISFIED)
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun startEnrollment() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 20)
+            return
+        }
+        NovaSettings.listenEnabled = true
+        startNova()
+        SpeakerProfile.startEnrollment()
+        enrollStep = 0
+        OverlayService.enrollment = { vec, _ -> runOnUiThread { onEnrollHeard(vec) } }
+        showEnrollPrompt()
+    }
+
+    private fun showEnrollPrompt() {
+        val msg = "Cadastro ${enrollStep + 1}/${enrollPhrases.size}: diga \"${enrollPhrases[enrollStep]}\""
+        showCaption(msg)
+        ownerStatus.text = msg
+    }
+
+    private fun onEnrollHeard(vec: FloatArray?) {
+        if (enrollStep < 0) return
+        if (vec == null) {
+            showCaption("Não captei bem. Repita: \"${enrollPhrases[enrollStep]}\"")
+            return
+        }
+        if (SpeakerProfile.addSample(vec) || enrollStep >= enrollPhrases.size - 1) {
+            stopEnrollment(true)
+        } else {
+            enrollStep++
+            showEnrollPrompt()
+        }
+    }
+
+    private fun stopEnrollment(save: Boolean) {
+        OverlayService.enrollment = null
+        val wasActive = enrollStep >= 0
+        enrollStep = -1
+        if (save && SpeakerProfile.finishEnrollment()) {
+            NovaCore.say("Pronto! Aprendi a sua voz.", Expression.SATISFIED)
+        } else if (wasActive) {
+            showCaption("Cadastro de voz cancelado")
+        }
+        updateVoiceUi()
+    }
+
+    private fun updateVoiceUi() {
+        if (!::micStatus.isInitialized) return
+        val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        micStatus.text = if (mic) "✔ Microfone: permitido" else "✖ Microfone: não permitido"
+        accStatus.text = if (NovaAccessibilityService.isOn) "✔ Controle (Acessibilidade): ativo" else "✖ Controle (Acessibilidade): desativado. Sem ele, a NOVA abre apps pela lista, sem voar até o ícone."
+        listenStatus.text = when {
+            !NovaSettings.listenEnabled -> "Escuta \"NOVA\": desligada"
+            !OverlayService.isRunning -> "Escuta \"NOVA\": toque em \"Ligar escuta\""
+            else -> "Escuta: ${OverlayService.listenStatus}"
+        }
+        val heard = OverlayService.lastHeard
+        val sim = OverlayService.lastSimilarity
+        heardStatus.text = if (heard.isBlank()) "Ainda não ouvi nada." else
+            "Ouvi: \"$heard\"" + if (sim >= 0f) " • semelhança com sua voz: ${(sim * 100).toInt()}%" else ""
+        if (enrollStep < 0) {
+            ownerStatus.text = when {
+                !SpeakerProfile.isEnrolled -> "Voz do proprietário: não cadastrada"
+                NovaSettings.ownerOnly -> "✔ Voz cadastrada • só obedece à sua voz"
+                else -> "✔ Voz cadastrada • obedece a qualquer voz"
+            }
+        }
+        busyStatus.text = when {
+            !BusyMode.isSupported(this) -> "Este aparelho não recebe ligações de celular."
+            !BusyMode.hasPermissions(this) -> "✖ Faltam permissões de ligação e SMS"
+            NovaSettings.busyEnabled -> "✔ Modo ocupado ligado"
+            else -> "Modo ocupado desligado"
+        }
+    }
+
     // ================================================================== construção da interface
+
+    private fun edit(parent: LinearLayout, title: String, value: String, lines: Int = 1): EditText {
+        label(parent, title, 13f)
+        val e = EditText(this).apply {
+            setText(value)
+            setTextColor(Color.WHITE)
+            setHintTextColor(textSoft)
+            textSize = 15f
+            if (lines > 1) minLines = lines
+        }
+        parent.addView(e, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return e
+    }
+
+    private fun switch(parent: LinearLayout, title: String, value: Boolean, onChange: (Boolean) -> Unit) {
+        val sw = Switch(this).apply {
+            text = title
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            isChecked = value
+            setPadding(0, dp(8), 0, dp(8))
+            setOnCheckedChangeListener { _, checked -> onChange(checked) }
+        }
+        parent.addView(sw, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
 

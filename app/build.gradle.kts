@@ -13,8 +13,8 @@ android {
         applicationId = "com.nova.assistant"
         minSdk = 26          // Android 8.0 ou mais novo
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.1.1-voz-suave"
+        versionCode = 3
+        versionName = "1.0.0"
     }
 
     // Chave de assinatura fixa: assim cada nova versão instala por cima da anterior
@@ -38,6 +38,11 @@ android {
         }
     }
 
+    // Os modelos de voz ficam em assets e são copiados para o aparelho na primeira vez.
+    androidResources {
+        noCompress += listOf("mdl", "fst", "int", "conf", "mat", "vec", "raw", "dubm", "ie", "stats", "txt")
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -51,5 +56,8 @@ kotlin {
 }
 
 dependencies {
-    // Etapa 1 usa apenas APIs oficiais do Android: nenhuma biblioteca externa.
+    // Reconhecimento de voz offline (palavra "NOVA", comandos e voz do proprietário).
+    // Vosk: licença Apache 2.0, gratuita. JNA é exigida pelo Vosk no Android.
+    implementation("com.alphacephei:vosk-android:0.3.47@aar")
+    implementation("net.java.dev.jna:jna:5.13.0@aar")
 }

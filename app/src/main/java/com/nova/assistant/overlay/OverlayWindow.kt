@@ -90,7 +90,7 @@ class OverlayWindow(private val service: Service) {
         avatar.touchHandler = { e -> onTouch(e) }
         avatar.animations.onExitFinished = {
             // Se alguém tocar a animação de saída na NOVA flutuante, ela sai de verdade.
-            if (attached && !hiding) OverlayService.hide(service)
+            if (attached && !hiding) OverlayService.hideAvatar(service)
         }
 
         flight = FlightController(object : FlightController.Mover {
@@ -131,6 +131,43 @@ class OverlayWindow(private val service: Service) {
         avatar.play(Motion.ENTRY)
     }
 
+    /** Garante que a NOVA está visível (se estava escondida, ela entra de novo). */
+    fun ensureVisible() {
+        hiding = false
+        if (!attached) {
+            show()
+        } else if (avatar.animations.hidden) {
+            avatar.play(Motion.ENTRY)
+        }
+    }
+
+    val isVisible: Boolean get() = attached && !avatar.animations.hidden
+
+    /** Deixa os toques passarem pela janela da NOVA (usado no toque real em um ícone). */
+    fun setTouchThrough(on: Boolean) {
+        params.flags = if (on) {
+            params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        } else {
+            params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        }
+        update()
+    }
+
+    /** Dá uma volta pela tela e retorna ao repouso. */
+    fun tour() {
+        val b = screenBounds()
+        val pts = listOf(
+            PointF(b.width() * 0.25f, b.height() * 0.22f),
+            PointF(b.width() * 0.72f, b.height() * 0.62f),
+            PointF(b.width() * 0.45f, b.height() * 0.40f)
+        )
+        fun go(i: Int) {
+            if (i >= pts.size) { returnToRest(); return }
+            flight.flyTo(pts[i].x, pts[i].y, FlightController.Style.SMOOTH) { avatar.postDelayed({ go(i + 1) }, 350L) }
+        }
+        go(0)
+    }
+
     fun hideAnimated(done: () -> Unit) {
         if (!attached) {
             done()
@@ -140,7 +177,7 @@ class OverlayWindow(private val service: Service) {
         flight.cancel()
         avatar.play(Motion.EXIT)
         avatar.postDelayed({
-            remove()
+            if (hiding) remove()
             done()
         }, 500L)
     }
@@ -204,7 +241,7 @@ class OverlayWindow(private val service: Service) {
     private val longPress = Runnable {
         longPressed = true
         avatar.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        OverlayService.hide(service)
+        OverlayService.hideAvatar(service)
     }
 
     private fun onTouch(e: MotionEvent): Boolean {

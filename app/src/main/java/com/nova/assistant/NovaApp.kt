@@ -1,6 +1,7 @@
 package com.nova.assistant
 
 import android.app.Application
+import com.nova.assistant.core.NovaCore
 import com.nova.assistant.settings.NovaSettings
 import com.nova.assistant.voice.VoiceManager
 
@@ -11,6 +12,7 @@ import com.nova.assistant.voice.VoiceManager
 class NovaApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        NovaCore.appContext = applicationContext
         NovaSettings.init(this)
         VoiceManager.init(this)
     }
