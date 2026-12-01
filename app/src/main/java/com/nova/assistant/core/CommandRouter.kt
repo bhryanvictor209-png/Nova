@@ -68,7 +68,7 @@ object CommandRouter {
 
     private fun execute(context: Context, cmd: Command) {
         when (cmd) {
-            is Command.OpenApp -> openApp(context, cmd.query)
+            is Command.OpenApp -> openApp(context, cmd.query, cmd.raw)
             is Command.MakeImage -> {
                 if (!NovaSettings.permImages) return NovaCore.say(Phrases.get("denied"), Expression.DOUBT)
                 NovaCore.say("Certo, vou criar a imagem.", Expression.FOCUSED)
@@ -113,9 +113,14 @@ object CommandRouter {
         }
     }
 
-    private fun openApp(context: Context, query: String) {
+    private fun openApp(context: Context, query: String, raw: String = "") {
         if (!NovaSettings.permOpenApps) return NovaCore.say(Phrases.get("denied"), Expression.DOUBT)
         val app = AppResolver.find(context, query)
+        if (app == null && raw.isNotBlank() && query.split(" ").size > 3) {
+            // Frase longa sem nome de app: provavelmente é conversa ("entregue a mensagem...").
+            chat(context, raw)
+            return
+        }
         if (app == null) {
             // Talvez fosse só conversa ("abre o jogo" sem app com esse nome...).
             NovaCore.play(Motion.ERROR)
@@ -151,6 +156,12 @@ object CommandRouter {
     }
 
     private fun chat(context: Context, text: String) {
+        // Frase curta com o nome de um app ("youtube", "o tiktok aí"): provavelmente é para abrir.
+        val words = AppResolver.norm(text).split(" ").filter { it.isNotBlank() }
+        if (words.size <= 5 && NovaSettings.permOpenApps && AppResolver.find(context, text) != null) {
+            openApp(context, text)
+            return
+        }
         if (!NovaSettings.permChat) return NovaCore.say("A conversa com IA está desligada nas permissões. Posso abrir apps e criar imagens.", Expression.DOUBT)
         NovaCore.setProcessing(true)
         ChatBrain.ask(text) { answer, error ->
@@ -159,7 +170,7 @@ object CommandRouter {
                 NovaCore.say(answer, Expression.HAPPY)
             } else {
                 val hint = if (ChatBrain.usingGemini) "Confira a chave do Gemini nas configurações." else "Para conversar melhor, coloque uma chave do Gemini nas configurações."
-                NovaCore.say(Phrases.get("chatError", mapOf("err" to hint)), Expression.SAD)
+                NovaCore.say("Entendi: \"$text\". " + Phrases.get("chatError", mapOf("err" to hint)), Expression.SAD)
             }
         }
     }

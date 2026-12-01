@@ -7,7 +7,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
 import java.util.concurrent.Executors
 
 /**
@@ -108,24 +107,30 @@ object ChatBrain {
         }
     }
 
+    /** Serviço gratuito sem chave (Pollinations, endpoint antigo compatível com OpenAI). */
     private fun askFree(question: String, past: List<Pair<String, String>>): String {
-        val prompt = StringBuilder()
-        if (past.isNotEmpty()) {
-            prompt.append("Conversa até agora:\n")
-            for ((role, text) in past) prompt.append(if (role == "user") "Usuário: " else "NOVA: ").append(text).append('\n')
-            prompt.append('\n')
+        val messages = JSONArray()
+        messages.put(JSONObject().put("role", "system").put("content", systemPrompt()))
+        for ((role, text) in past) {
+            messages.put(JSONObject().put("role", if (role == "user") "user" else "assistant").put("content", text))
         }
-        prompt.append("Usuário: ").append(question).append("\nNOVA:")
-        val enc = { s: String -> URLEncoder.encode(s, "UTF-8").replace("+", "%20") }
-        val url = URL("https://text.pollinations.ai/${enc(prompt.toString())}?model=openai&system=${enc(systemPrompt())}")
-        val conn = url.openConnection() as HttpURLConnection
+        messages.put(JSONObject().put("role", "user").put("content", question))
+        val body = JSONObject().put("model", "openai-fast").put("messages", messages)
+        val conn = URL("https://text.pollinations.ai/openai").openConnection() as HttpURLConnection
         try {
+            conn.requestMethod = "POST"
             conn.connectTimeout = 15000
-            conn.readTimeout = 40000
+            conn.readTimeout = 60000
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
             if (code !in 200..299) throw RuntimeException("o serviço gratuito respondeu erro $code")
-            return text
+            val json = try { JSONObject(text) } catch (e: Exception) { return text }
+            val content = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content", "") ?: ""
+            if (content.isBlank()) throw RuntimeException("o serviço gratuito não respondeu")
+            return content
         } finally {
             conn.disconnect()
         }

@@ -6,7 +6,7 @@ import com.nova.assistant.control.AppResolver
 
 /** O que o usuário pediu. */
 sealed class Command {
-    data class OpenApp(val query: String) : Command()
+    data class OpenApp(val query: String, val raw: String = "") : Command()
     data class MakeImage(val prompt: String, val style: String, val ratio: String) : Command()
     object ImageAgain : Command()
     data class ImageChange(val change: String) : Command()
@@ -35,8 +35,9 @@ sealed class Command {
  */
 object CommandParser {
 
+    // Verbos de "abrir" do jeito que o reconhecimento de voz costuma escrever (abra, abre, abro, abrir...).
     private val openRe = Regex(
-        "\\b(abr[aei]r?|abre|entr[aeo]r?|entra|inici[ae]r?|acess[ae]r?|bot[ae] o|coloc[ae] o|vai (?:pro|pra|para o|para a|no|na)|me leva (?:pro|pra|para o|para a|no|na)|liga o|ligar o)\\s+(?:no |na |o |a |em |pro |pra |para o |para a |aplicativo |app )*(.+)$"
+        "\\b(abr\\w*|abert\\w*|entr[aeo]\\w*|inici\\w*|acess\\w*|execut\\w*|bot[ae] o|coloc[ae] o|vai (?:pro|pra|para o|para a|no|na)|va (?:pro|pra|para o|para a|no|na)|me leva (?:pro|pra|para o|para a|no|na)|lig[ae] o|ligar o|quero (?:ver o|ver a|usar o|usar a|o|a))\\s+(?:no |na |o |a |em |pro |pra |para o |para a |aplicativo |app |um |uma )*(.+)$"
     )
     private val imageRe = Regex(
         "\\b(cri[ae]r?|ger[ae]r?|faca|fazer|faz|desenh[ae]r?|desenha|mostr[ae])\\b.*?\\b(imagem|imagens|foto|desenho|logo|logotipo|personagem|cenario|figura|arte|ilustracao|wallpaper|papel de parede)\\b(?:\\s+(?:de|do|da|dos|das|com|sobre|que)\\s+)?(.*)$"
@@ -90,7 +91,7 @@ object CommandParser {
         // abrir apps
         openRe.find(t)?.let { m ->
             val q = m.groupValues[2].trim()
-            if (q.isNotEmpty()) return Command.OpenApp(q)
+            if (q.isNotEmpty()) return Command.OpenApp(q, raw.trim())
         }
 
         // expressões
