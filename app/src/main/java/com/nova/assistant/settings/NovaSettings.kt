@@ -54,14 +54,14 @@ object NovaSettings {
             save { putString("voice_name", value) }
         }
 
-    var speechRate: Float = 1.0f
+    var speechRate: Float = 0.92f
         set(value) {
             val v = value.coerceIn(0.5f, 2f)
             field = v
             save { putFloat("speech_rate", v) }
         }
 
-    var speechPitch: Float = 1.08f
+    var speechPitch: Float = 1.0f
         set(value) {
             val v = value.coerceIn(0.5f, 2f)
             field = v
@@ -78,9 +78,15 @@ object NovaSettings {
         overlayX = p.getInt("overlay_x", -1)
         overlayY = p.getInt("overlay_y", -1)
         voiceName = p.getString("voice_name", null)
-        speechRate = p.getFloat("speech_rate", 1.0f)
-        speechPitch = p.getFloat("speech_pitch", 1.08f)
+        speechRate = p.getFloat("speech_rate", 0.92f)
+        speechPitch = p.getFloat("speech_pitch", 1.0f)
         prefs = p
+        // Versão 0.1.1: voz mais suave (um pouco mais lenta e com tom natural).
+        if (p.getInt("voice_defaults_version", 1) < 2) {
+            speechRate = 0.92f
+            speechPitch = 1.0f
+            p.edit().putInt("voice_defaults_version", 2).apply()
+        }
     }
 
     private fun save(block: SharedPreferences.Editor.() -> Unit) {

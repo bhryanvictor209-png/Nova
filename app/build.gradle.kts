@@ -13,8 +13,8 @@ android {
         applicationId = "com.nova.assistant"
         minSdk = 26          // Android 8.0 ou mais novo
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-etapa1"
+        versionCode = 2
+        versionName = "0.1.1-voz-suave"
     }
 
     // Chave de assinatura fixa: assim cada nova versão instala por cima da anterior
