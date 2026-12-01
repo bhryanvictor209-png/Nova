@@ -173,6 +173,7 @@ object CommandRouter {
             } else {
                 val hint = if (ChatBrain.usingGemini) "Confira a chave do Gemini nas configurações." else "Para conversar melhor, coloque uma chave do Gemini nas configurações."
                 NovaCore.say("Entendi: \"$text\". " + Phrases.get("chatError", mapOf("err" to hint)), Expression.SAD)
+                main.postDelayed({ NovaCore.notice("Detalhe do erro: ${error ?: "desconhecido"}") }, 3500L)
             }
         }
     }

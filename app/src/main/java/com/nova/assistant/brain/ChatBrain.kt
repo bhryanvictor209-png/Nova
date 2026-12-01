@@ -70,9 +70,10 @@ object ChatBrain {
         return sb.toString()
     }
 
+    /** Como a chave é enviada: 0 = cabeçalho x-goog-api-key, 1 = ?key=, 2 = Authorization: Bearer. */
+    @Volatile private var authMode = 0
+
     private fun askGemini(question: String, past: List<Pair<String, String>>): String {
-        val model = NovaSettings.geminiModel
-        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
         val contents = JSONArray()
         for ((role, text) in past) {
             contents.put(JSONObject().put("role", role).put("parts", JSONArray().put(JSONObject().put("text", text))))
@@ -82,26 +83,95 @@ object ChatBrain {
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt()))))
             .put("contents", contents)
             .put("generationConfig", JSONObject().put("maxOutputTokens", 400).put("temperature", 0.8))
-        val conn = url.openConnection() as HttpURLConnection
+            .toString()
+
+        var model = NovaSettings.geminiModel.removePrefix("models/")
+        var res = generate(model, body, authMode)
+        // Chave nova (formato "AQ.") ou antiga: tenta os jeitos de enviar a chave até um funcionar.
+        if (res.first == 401 || res.first == 403) {
+            for (mode in listOf(0, 1, 2)) {
+                if (mode == authMode) continue
+                val r = generate(model, body, mode)
+                if (r.first != 401 && r.first != 403) { authMode = mode; res = r; break }
+            }
+        }
+        // Modelo não existe mais: descobre um modelo "flash" disponível para a sua chave.
+        if (res.first == 404 || (res.first == 400 && res.second.contains("model", ignoreCase = true) && res.second.contains("not", ignoreCase = true))) {
+            val found = discoverModel()
+            if (found != null && found != model) {
+                model = found
+                NovaSettings.geminiModel = found
+                res = generate(model, body, authMode)
+            }
+        }
+        val (code, text) = res
+        if (code !in 200..299) {
+            val msg = try { JSONObject(text).optJSONObject("error")?.optString("message") } catch (e: Exception) { null }
+            throw RuntimeException("Gemini respondeu erro $code${if (msg.isNullOrBlank()) "" else ": " + msg.take(160)}")
+        }
+        val json = JSONObject(text)
+        val parts = json.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+        val sb = StringBuilder()
+        if (parts != null) for (i in 0 until parts.length()) {
+            val p = parts.optJSONObject(i) ?: continue
+            if (!p.optBoolean("thought", false)) sb.append(p.optString("text", ""))
+        }
+        return sb.toString()
+    }
+
+    private fun open(url: String, mode: Int): HttpURLConnection {
+        val key = NovaSettings.geminiKey
+        val full = if (mode == 1) url + (if (url.contains("?")) "&" else "?") + "key=" + java.net.URLEncoder.encode(key, "UTF-8") else url
+        val conn = URL(full).openConnection() as HttpURLConnection
+        conn.connectTimeout = 15000
+        conn.readTimeout = 40000
+        when (mode) {
+            0 -> conn.setRequestProperty("x-goog-api-key", key)
+            2 -> conn.setRequestProperty("Authorization", "Bearer $key")
+        }
+        return conn
+    }
+
+    private fun readAll(conn: HttpURLConnection): Pair<Int, String> {
+        val code = conn.responseCode
+        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+        return code to text
+    }
+
+    private fun generate(model: String, body: String, mode: Int): Pair<Int, String> {
+        val conn = open("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent", mode)
         try {
             conn.requestMethod = "POST"
-            conn.connectTimeout = 15000
-            conn.readTimeout = 30000
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            conn.setRequestProperty("x-goog-api-key", NovaSettings.geminiKey)
-            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
-            if (code !in 200..299) {
-                val msg = try { JSONObject(text).optJSONObject("error")?.optString("message") } catch (e: Exception) { null }
-                throw RuntimeException("Gemini respondeu erro $code${if (msg.isNullOrBlank()) "" else ": $msg"}")
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            return readAll(conn)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** Lista os modelos da sua chave e escolhe um "flash" que converse (generateContent). */
+    private fun discoverModel(): String? {
+        val conn = open("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", authMode)
+        try {
+            val (code, text) = readAll(conn)
+            if (code !in 200..299) return null
+            val arr = JSONObject(text).optJSONArray("models") ?: return null
+            val names = ArrayList<String>()
+            for (i in 0 until arr.length()) {
+                val m = arr.optJSONObject(i) ?: continue
+                val methods = m.optJSONArray("supportedGenerationMethods")
+                var ok = false
+                if (methods != null) for (j in 0 until methods.length()) if (methods.optString(j) == "generateContent") ok = true
+                if (ok) names.add(m.optString("name").removePrefix("models/"))
             }
-            val json = JSONObject(text)
-            val parts = json.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
-            val sb = StringBuilder()
-            if (parts != null) for (i in 0 until parts.length()) sb.append(parts.optJSONObject(i)?.optString("text", "") ?: "")
-            return sb.toString()
+            val bad = listOf("image", "tts", "live", "embedding", "audio", "vision", "exp", "preview", "learnlm", "gemma")
+            return names.firstOrNull { n -> n.contains("flash") && !n.contains("lite") && bad.none { n.contains(it) } }
+                ?: names.firstOrNull { n -> n.contains("flash") && bad.none { n.contains(it) } }
+                ?: names.firstOrNull { n -> n.startsWith("gemini") }
+        } catch (e: Exception) {
+            return null
         } finally {
             conn.disconnect()
         }

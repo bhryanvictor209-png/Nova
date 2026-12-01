@@ -53,6 +53,14 @@ object NovaCore {
     fun addReplyListener(l: (String) -> Unit) { replyListeners.add(l) }
     fun removeReplyListener(l: (String) -> Unit) { replyListeners.remove(l) }
 
+    /** Mostra um texto sem falar (detalhes técnicos, avisos longos). */
+    fun notice(text: String) {
+        runOnMain {
+            replyListeners.forEach { it(text) }
+            try { Toast.makeText(appContext, "NOVA: $text", Toast.LENGTH_LONG).show() } catch (e: Exception) {}
+        }
+    }
+
     /**
      * A NOVA responde: fala em voz alta, mostra o texto na tela do app
      * e, se o app estiver fechado, mostra o texto num aviso rápido.
